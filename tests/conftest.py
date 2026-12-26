@@ -10,6 +10,10 @@ from fakes import FakePower, FakeUBoot
 ROOT = Path(__file__).resolve().parent.parent
 
 
+def pytest_configure(config):
+    (ROOT / "scratch").mkdir(exist_ok=True)  # --basetemp lives here; keeps test files out of /tmp
+
+
 @pytest.fixture
 def dev():
     d = FakeUBoot()

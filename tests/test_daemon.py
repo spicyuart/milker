@@ -22,7 +22,7 @@ def test_cursor_send_expect_across_calls(milkd, cfg, dev):
     _, s = milk(cfg, "send", "printenv")                      # separate CLI call
     _, e = milk(cfg, "expect", "bootcmd=\\S+", "--since", str(s["cursor"]))  # and another
     assert e["match"].startswith("bootcmd=")
-    _, r = milk(cfg, "read", "--since", str(cur), "--wait", "1")
+    _, r = milk(cfg, "read", "--since", str(cur))
     assert "baudrate=115200" in r["data"] and r["cursor"] > cur
     _, r2 = milk(cfg, "read", "--since", str(r["cursor"]))
     assert r2["data"] == ""
@@ -38,7 +38,8 @@ def test_session_persists_between_clients(milkd, cfg):
     st = Client(False).connect().call(op="status")
     assert [s["name"] for s in st["sessions"]] == ["t"]
     milk(cfg, "send", "printenv")
-    _, o = milk(cfg, "read", "--since", "0", "--wait", "1")
+    milk(cfg, "expect", "baudrate=")
+    _, o = milk(cfg, "read", "--since", "0")
     assert "bootcmd" in o["data"]
     _, c = milk(cfg, "close")
     assert c["closed"]
