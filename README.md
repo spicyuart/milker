@@ -101,3 +101,5 @@ With `--json`, errors print `{"ok": false, "error": "...", "code": N}`.
 ## Tests
 
 `pytest` runs against a pty-backed fake U-Boot and a fake power backend. No hardware needed.
+
+MIT licensed. See [LICENSE](LICENSE).
