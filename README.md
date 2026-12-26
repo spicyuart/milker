@@ -1,6 +1,6 @@
 # milker
 
-`milk` is a command line tool for serial consoles and power control, built for reverse engineering IP cameras (HiSilicon and Ingenic U-Boot, OpenIPC flashing). A background daemon keeps the serial port open between commands, so a person or an AI agent can `send` in one command and `expect` or `read` in the next.
+`milk` is a command line tool for serial consoles and power control, built for reverse engineering IP cameras. A background daemon keeps the serial port open between commands, so a person or an AI agent can `send` in one command and `expect` or `read` in the next.
 
 Agents should read [SKILL.md](SKILL.md).
 
@@ -16,17 +16,9 @@ milk config show
 
 The daemon socket and logs live in `~/.local/share/milker`. Set `MILKER_HOME` to move them. milker never writes to /tmp.
 
-## Using an ESP32 as a USB-UART adapter
+## Serial port
 
-Tie the EN pin of a Freenove ESP32-WROVER to GND. The chip stays in reset and its CH340 (VID 0x1a86, PID 0x7523) acts as a plain USB-UART bridge. The camera wires go straight through, so each camera pin meets the board pin with the same job:
-
-| Camera | ESP32 board |
-|---|---|
-| TX | GPIO1 (TX pin) |
-| RX | GPIO3 (RX pin) |
-| GND | GND |
-
-Leave the camera's 3.3 V and 5 V pins unconnected. Close any `screen` session on the port first; if something else holds it, `milk` names the PID.
+Point a profile's `port` (and `baud`) at your USB-serial adapter. Find the port with `milk ports`. Close any `screen` session on the port first; if something else holds it, `milk` names the PID.
 
 ## Quick start
 
@@ -82,8 +74,6 @@ Set one under `[profiles.NAME].power`:
 - `tuya`: local control through tinytuya, needs the device id and local key.
 - `kasa`: TP-Link plugs through python-kasa.
 - `shell`: your own `on`, `off` and `status` commands.
-
-The Arlec PC191HA (BK7231T/WB2S) ships with Tuya firmware. Use the `tuya` backend with its device id and local key (get both from the tinytuya wizard), or flash OpenBeken and use `tasmota`.
 
 ## Flash safety
 
