@@ -22,6 +22,7 @@ def test_cursor_send_expect_across_calls(milkd, cfg, dev):
     _, s = milk(cfg, "send", "printenv")                      # separate CLI call
     _, e = milk(cfg, "expect", "bootcmd=\\S+", "--since", str(s["cursor"]))  # and another
     assert e["match"].startswith("bootcmd=")
+    milk(cfg, "expect", "=> ", "--since", str(e["cursor"]))     # rest of the output is in
     _, r = milk(cfg, "read", "--since", str(cur))
     assert "baudrate=115200" in r["data"] and r["cursor"] > cur
     _, r2 = milk(cfg, "read", "--since", str(r["cursor"]))
