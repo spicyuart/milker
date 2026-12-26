@@ -14,7 +14,7 @@ dependencies = ["click>=8", "pyserial>=3.5", "pyyaml>=6", "tomli>=2; python_vers
 [project.optional-dependencies]
 tuya = ["tinytuya"]
 kasa = ["python-kasa"]
-dev = ["pytest"]
+dev = ["pytest", "ruff"]
 
 [project.scripts]
 milk = "milker.cli:main"
@@ -25,3 +25,7 @@ where = ["src"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "--basetemp=scratch/pytest"
+
+[tool.ruff.lint]
+# Real errors only. Widen this in its own PR.
+select = ["E9", "F63", "F7", "F82"]

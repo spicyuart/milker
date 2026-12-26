@@ -3,6 +3,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -16,4 +17,5 @@ jobs:
           python-version: ${{ matrix.python }}
       - run: sudo apt-get update && sudo apt-get install -y lsof
       - run: python -m venv .venv && .venv/bin/pip install -e '.[dev]'
+      - run: .venv/bin/ruff check src tests
       - run: .venv/bin/python -m pytest -q

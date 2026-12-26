@@ -1,0 +1,45 @@
+name: Bug report
+description: Something does not work as the README says.
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you ran, what you expected, what you got.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Output of `milk --version`
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: OS and Python version
+      placeholder: macOS 14, Python 3.12
+    validations:
+      required: true
+  - type: input
+    id: adapter
+    attributes:
+      label: Serial adapter
+      placeholder: CH340, FT232, CP2102
+    validations:
+      required: true
+  - type: textarea
+    id: profile
+    attributes:
+      label: Profile
+      description: Your `[profiles.NAME]` table. Remove secrets such as Tuya local keys.
+      render: toml
+  - type: textarea
+    id: json
+    attributes:
+      label: Output with `--json`
+      description: Run the failing command again with `--json` and paste the result.
+      render: json
+    validations:
+      required: true
