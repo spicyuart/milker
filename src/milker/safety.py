@@ -1,4 +1,4 @@
-"""Flash-write guard. Pure functions, no I/O."""
+"""Flash-write guard. No I/O."""
 from __future__ import annotations
 import re
 from dataclasses import dataclass, field

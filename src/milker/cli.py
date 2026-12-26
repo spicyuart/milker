@@ -1,4 +1,4 @@
-"""`milk` command line. Talks to the milkd daemon; auto-starts it."""
+"""The `milk` command line. Sends requests to the milkd daemon and starts it if needed."""
 from __future__ import annotations
 import json
 import os
@@ -52,13 +52,13 @@ class Ctx:
 COMMON = [
     click.Option(["--config"], envvar="MILKER_CONFIG", help="Config file (default ~/.config/milker/config.toml)."),
     click.Option(["--profile"], envvar="MILKER_PROFILE", help="Profile name."),
-    click.Option(["--json", "as_json"], is_flag=True, help="Machine-readable output."),
-    click.Option(["--dry-run"], is_flag=True, help="Print what would be sent; touch nothing."),
+    click.Option(["--json", "as_json"], is_flag=True, help="Print one JSON object."),
+    click.Option(["--dry-run"], is_flag=True, help="Show what would be sent. Send nothing."),
 ]
 
 
 class Group(click.Group):
-    """Maps errors to exit codes and JSON error objects."""
+    """Turns MilkerError into an exit code and, with --json, a JSON error object."""
 
     def invoke(self, ctx):
         try:
@@ -86,7 +86,7 @@ def arg(*a, **k):
 
 
 def command(group, name):
-    """Subcommand that accepts the common options (before or after it) and receives a Ctx."""
+    """Register a subcommand that takes the common options before or after its name."""
     def deco(fn):
         @click.pass_context
         def wrapper(cctx, config, profile, as_json, dry_run, **kwargs):
@@ -110,13 +110,13 @@ def command(group, name):
 @click.option("--dry-run", is_flag=True)
 @click.pass_context
 def cli(ctx, config, profile, as_json, dry_run):
-    """milk: drive serial consoles and power for hardware reverse engineering."""
+    """milk: serial consoles and power control for hardware reverse engineering."""
     ctx.obj = {"config": config, "profile": profile, "json": as_json, "dry_run": dry_run}
     ctx.meta["milker.json"] = as_json
 
 
 # ---------------------------------------------------------------- config / ports
-config_grp = click.Group("config", help="Config commands.")
+config_grp = click.Group("config", help="Inspect the config.")
 cli.add_command(config_grp)
 
 
@@ -136,13 +136,13 @@ def ports(c):
 
 
 # ---------------------------------------------------------------- daemon
-daemon_grp = click.Group("daemon", help="Manage the background session daemon (milkd).")
+daemon_grp = click.Group("daemon", help="Start, stop or inspect the daemon (milkd).")
 cli.add_command(daemon_grp)
 
 
 @command(daemon_grp, "start")
 def daemon_start(c):
-    """Start the daemon (no-op if running)."""
+    """Start the daemon if it is not running."""
     was = daemon_running()
     start_daemon()
     c.out({"running": True, "already_running": was, "socket": str(home() / "d.sock")})
@@ -176,21 +176,21 @@ def daemon_status(c):
 
 @command(cli, "open")
 def open_(c):
-    """Open this profile's session (also happens on first use)."""
+    """Open this profile's session. Other commands do this on first use."""
     c.out(c.open())
 
 
 @command(cli, "close")
 def close_(c):
-    """Close this profile's session (releases the port)."""
+    """Close this profile's session and release the port."""
     r = c.client.call(op="close", name=c.profile.name)
     c.out(r, "closed" if r["closed"] else "no such session")
 
 
 # ---------------------------------------------------------------- serial
 @command(cli, "read")
-@opt("--since", type=int, default=None, help="Cursor from an earlier call. Omit to just get the current cursor.")
-@opt("--wait", type=float, default=0.0, help="Wait up to N seconds for new data.")
+@opt("--since", type=int, default=None, help="Cursor from an earlier call. Without it, only the current cursor is returned.")
+@opt("--wait", type=float, default=0.0, help="Wait up to this many seconds for new data.")
 def read_(c, since, wait):
     """Read output after a cursor."""
     r = c.call(op="read", since=since, wait=wait)
@@ -199,11 +199,11 @@ def read_(c, since, wait):
 
 @command(cli, "send")
 @arg("text")
-@opt("--raw", is_flag=True, help="Send bytes as given (escapes like \\x03 allowed; no EOL, no safety check).")
+@opt("--raw", is_flag=True, help="Send the text as given. Escapes like \\x03 work. No line ending, no flash guard.")
 @opt("--no-eol", is_flag=True)
 @opt("--i-understand", is_flag=True, help="Acknowledge a flash write.")
 def send_(c, text, raw, no_eol, i_understand):
-    """Send a line. Returns a cursor for `expect`/`read`."""
+    """Send a line and return a cursor for `expect` and `read`."""
     if raw:
         text = text.encode().decode("unicode_escape")
     r = c.call(op="send", text=text, raw=raw, eol=not no_eol, i_understand=i_understand)
@@ -212,19 +212,19 @@ def send_(c, text, raw, no_eol, i_understand):
 
 @command(cli, "expect")
 @arg("pattern")
-@opt("--since", type=int, default=None, help="Search from this cursor (default: start of the last send).")
-@opt("--timeout", type=float, default=10.0)
+@opt("--since", type=int, default=None, help="Search from this cursor. Default: the last send.")
+@opt("--timeout", type=float, default=10.0, help="Seconds to wait before exit 3.")
 def expect_(c, pattern, since, timeout):
-    """Wait for a regex. Exit 3 on timeout."""
+    """Wait for a regex to match. Exits 3 on timeout."""
     r = c.call(op="expect", pattern=pattern, since=since, timeout=timeout)
     c.out(r, r["before"] + r["match"])
 
 
 @command(cli, "log")
-@opt("--seconds", type=float, default=10.0)
-@opt("--out", type=click.Path(), default=None, help="Output file (default: logs/ in the state dir).")
+@opt("--seconds", type=float, default=10.0, help="How long to capture.")
+@opt("--out", type=click.Path(), default=None, help="Output file. Default: a new file in the state dir logs/.")
 def log_(c, seconds, out):
-    """Capture the boot log for N seconds."""
+    """Capture console output for N seconds and save it."""
     start = c.call(op="read", since=None)["cursor"]
     if not c.dry_run:
         time.sleep(seconds)
@@ -240,13 +240,13 @@ def log_(c, seconds, out):
 @command(cli, "baud")
 @arg("baud", type=int)
 def baud_(c, baud):
-    """Change baud mid-session."""
+    """Change the baud rate of the open session."""
     c.out(c.call(op="baud", baud=baud))
 
 
 @command(cli, "console")
 def console(c):
-    """Attach to the live session. Ctrl-] exits. Console input is not flash-guarded."""
+    """Attach to the live session; Ctrl-] detaches. Typed input skips the flash guard."""
     import termios
     import tty
     if not sys.stdin.isatty():
@@ -274,7 +274,7 @@ def console(c):
 
 # ---------------------------------------------------------------- power
 def do_power(c: Ctx, action: str, off_delay=None) -> dict:
-    """Manual backend prompts here (the daemon has no keyboard); others run in the daemon."""
+    """Run a power action. The manual backend prompts here because the daemon has no keyboard."""
     if c.profile.power.get("backend") == "manual" and not c.dry_run and action != "status":
         msg = {"on": "power ON", "off": "power OFF", "cycle": "power cycle"}[action]
         click.echo(f"{msg} now, then press Enter...", err=True)
@@ -287,21 +287,21 @@ def do_power(c: Ctx, action: str, off_delay=None) -> dict:
 @arg("action", type=click.Choice(["on", "off", "cycle", "status"]))
 @opt("--off-delay", type=float, default=None)
 def power_(c, action, off_delay):
-    """Control the power backend."""
+    """Switch power on or off, cycle it, or read its state."""
     r = do_power(c, action, off_delay)
     c.out(r, f"{r['backend']}: {r['state']}")
 
 
 # ---------------------------------------------------------------- uboot
-uboot_grp = click.Group("uboot", help="U-Boot helpers.")
+uboot_grp = click.Group("uboot", help="Talk to U-Boot.")
 cli.add_command(uboot_grp)
 
 
 @command(uboot_grp, "break")
 @opt("--timeout", type=float, default=60.0)
-@opt("--no-power", is_flag=True, help="Do not power-cycle; the board is rebooted some other way.")
+@opt("--no-power", is_flag=True, help="Skip the power cycle. Reboot the board yourself.")
 def uboot_break(c, timeout, no_power):
-    """Power-cycle and spam the interrupt key until a prompt appears."""
+    """Power cycle, then send the interrupt key until the U-Boot prompt appears."""
     be = c.profile.power.get("backend", "none")
     if not no_power and be == "manual":
         do_power(c, "cycle")
@@ -324,7 +324,7 @@ def uboot_env(c):
 @opt("--timeout", type=float, default=10.0)
 @opt("--i-understand", is_flag=True)
 def uboot_run(c, cmd, timeout, i_understand):
-    """Run one U-Boot command and print its output (flash writes are guarded)."""
+    """Run one U-Boot command and print its output. Flash writes need the guard to allow them."""
     r = c.call(op="run", cmd=cmd, timeout=timeout, i_understand=i_understand)
     c.out(r, r["output"])
 
@@ -332,9 +332,9 @@ def uboot_run(c, cmd, timeout, i_understand):
 @command(uboot_grp, "loady")
 @arg("file", type=click.Path(exists=True, dir_okay=False))
 @arg("addr")
-@opt("--baud", type=int, default=None, help="Switch to this baud for the transfer (loady ADDR BAUD).")
+@opt("--baud", type=int, default=None, help="Switch to this baud for the transfer.")
 def uboot_loady(c, file, addr, baud):
-    """YMODEM upload FILE into RAM at ADDR, then verify with crc32."""
+    """Upload FILE to RAM at ADDR over YMODEM, then check its crc32."""
     r = c.call(op="loady", file=str(Path(file).resolve()), addr=addr, baud=baud)
     c.out(r, f"loaded {r['size']} bytes at {r['addr']}; crc32 {r.get('crc32_remote', 'not verified')} verified={r['verified']}")
 
@@ -346,19 +346,19 @@ def uboot_loady(c, file, addr, baud):
 @opt("--bootargs", default=None)
 @opt("--bootm-args", default="")
 def uboot_bootram(c, file, addr, baud, bootargs, bootm_args):
-    """Load a kernel to RAM and bootm. No flash write."""
+    """Upload a kernel to RAM and run bootm. Writes no flash."""
     r = c.call(op="bootram", file=str(Path(file).resolve()), addr=addr, baud=baud, bootargs=bootargs, bootm_args=bootm_args)
     c.out(r, f"loaded; sent {r['booted']}; follow with `milk read --since {r['cursor']} --wait 5`")
 
 
 @command(uboot_grp, "flash")
 @arg("file", type=click.Path(exists=True, dir_okay=False))
-@opt("--ram", required=True, help="RAM address to stage the image.")
-@opt("--offset", required=True, help="Flash offset to write.")
+@opt("--ram", required=True, help="RAM address to load the image to.")
+@opt("--offset", required=True, help="Flash offset to write to.")
 @opt("--baud", type=int, default=None)
 @opt("--i-understand", is_flag=True)
 def uboot_flash(c, file, ram, offset, baud, i_understand):
-    """Stage in RAM, verify CRC, then sf erase + sf write (needs allow_flash_write and --i-understand)."""
+    """Load FILE to RAM, check its crc32, then sf erase and sf write. Needs allow_flash_write and --i-understand."""
     c.out(c.call(op="flash", file=str(Path(file).resolve()), addr=ram, offset=offset, baud=baud, i_understand=i_understand))
 
 
@@ -383,7 +383,7 @@ def load_script(path: Path) -> list:
 @command(cli, "script")
 @arg("file", type=click.Path(exists=True, dir_okay=False))
 def script_(c, file):
-    """Run a YAML/TOML step list: send, expect, sleep, power, baud, run, break."""
+    """Run a YAML or TOML list of steps: send, expect, sleep, power, baud, run, break."""
     results = []
     for i, st in enumerate(load_script(Path(file)), 1):
         iu = bool(st.get("i_understand")) if isinstance(st, dict) else False

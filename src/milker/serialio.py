@@ -1,4 +1,4 @@
-"""Serial port wrapper: busy detection, timestamped logging, expect, dry-run."""
+"""Serial port wrapper that detects a busy port and supports dry-run."""
 from __future__ import annotations
 import os
 import subprocess

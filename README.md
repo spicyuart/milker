@@ -1,90 +1,113 @@
 # milker
 
-`milk` drives serial consoles and power sources for hardware reverse engineering
-(IP cameras with HiSilicon/Ingenic U-Boot, OpenIPC flashing). A small background
-daemon keeps the serial port open between CLI calls, so an AI assistant or a
-person can `send`, `expect` and `read` across separate commands.
+`milk` is a command line tool for serial consoles and power control, built for reverse engineering IP cameras (HiSilicon and Ingenic U-Boot, OpenIPC flashing). A background daemon keeps the serial port open between commands, so a person or an AI agent can `send` in one command and `expect` or `read` in the next.
 
-Agents: read [SKILL.md](SKILL.md).
+Agents should read [SKILL.md](SKILL.md).
 
-## Setup
+## Install
 
 ```sh
 python3 -m venv .venv && . .venv/bin/activate
-pip install -e '.[dev]'           # add ,tuya or ,kasa for those power backends
+pip install -e '.[dev]'     # add ,tuya or ,kasa for those power backends
 mkdir -p ~/.config/milker && cp config.example.toml ~/.config/milker/config.toml
-milk ports                         # find your adapter (VID/PID)
+milk ports                  # find your adapter by VID/PID
 milk config show
 ```
 
-State (socket, logs) lives in `~/.local/share/milker` (`MILKER_HOME` overrides). Nothing goes to /tmp.
+The daemon socket and logs live in `~/.local/share/milker`. Set `MILKER_HOME` to move them. milker never writes to /tmp.
 
-## The ESP32 as a USB-UART trick
+## Using an ESP32 as a USB-UART adapter
 
-A Freenove ESP32-WROVER with **EN tied to GND** stays in reset, so its CH340
-(VID 0x1a86, PID 0x7523) is just a USB-UART bridge wired to GPIO1 (TX0) and GPIO3 (RX0).
+Tie the EN pin of a Freenove ESP32-WROVER to GND. The chip stays in reset and its CH340 (VID 0x1a86, PID 0x7523) acts as a plain USB-UART bridge. The camera wires go straight through, so each camera pin meets the board pin with the same job:
 
 | Camera | ESP32 board |
 |---|---|
-| TX | GPIO3 (RX0) |
-| RX | GPIO1 (TX0) |
+| TX | GPIO1 (TX pin) |
+| RX | GPIO3 (RX pin) |
 | GND | GND |
 
-Do not connect the camera's 3.3 V/5 V pin. Close any `screen` on the port first
-(`milk` names the PID holding a busy port).
+Leave the camera's 3.3 V and 5 V pins unconnected. Close any `screen` session on the port first; if something else holds it, `milk` names the PID.
 
-## Daemon and sessions
-
-`milk daemon start|stop|status`. It also auto-starts on first use. One session
-per profile; each has a 4 MB rolling buffer and a persistent log
-(`~/.local/share/milker/logs/<profile>.log`). Every byte has an absolute
-**cursor**: `send` returns one, `read --since N` and `expect --since N` use it.
+## Quick start
 
 ```sh
-milk send printenv            # -> cursor
-milk expect 'bootcmd=\S+'     # searches from that send
-milk read --since 1234 --wait 2
-milk console                  # attach live, Ctrl-] to leave
+milk send printenv                  # prints a cursor
+milk expect 'bootcmd=\S+'           # searches from that send
+milk read --since 1234 --wait 2     # everything after cursor 1234
+milk console                        # live attach, Ctrl-] to leave
 milk log --seconds 10 --out boot.log
 ```
 
-## Power
+The daemon starts on first use. Manage it with `milk daemon start|stop|status`. Each profile gets one session with a 4 MB rolling buffer and a log at `~/.local/share/milker/logs/<profile>.log`. Every byte has an absolute cursor: `send` returns one, and `read --since` and `expect --since` take one.
 
-`milk power on|off|cycle|status`. Backends in `[profiles.X].power`:
-`none`, `manual` (prompts "power cycle now" and waits for Enter), `tasmota`
-(also OpenBeken: `http://<ip>/cm?cmnd=Power%20On`), `tuya` (tinytuya, local key),
-`kasa` (python-kasa), `shell` (your own on/off/status commands).
+## Commands
 
-**Arlec PC191HA** (BK7231T / WB2S): stock firmware is Tuya, so use the `tuya`
-backend with the device id and local key (tinytuya wizard), or flash OpenBeken
-and use `tasmota`. The default profile uses `none` until you set the IP.
+| Command | What it does |
+|---|---|
+| `milk ports` | List serial ports with VID/PID |
+| `milk config show` | Show the resolved profile |
+| `milk send TEXT` | Send a line, return a cursor |
+| `milk expect REGEX` | Wait for a regex (`--timeout`, default 10 s; exit 3 on timeout) |
+| `milk read` | Read output after a cursor |
+| `milk log` | Capture the console for N seconds to a file |
+| `milk baud N` | Change baud mid-session |
+| `milk console` | Interactive attach (needs a terminal) |
+| `milk open` / `milk close` | Open or release the profile's port |
+| `milk power on\|off\|cycle\|status` | Control power |
+| `milk uboot break` | Cycle power, send the interrupt key until the U-Boot prompt |
+| `milk uboot env` / `run CMD` | Run `printenv` / one U-Boot command |
+| `milk uboot loady FILE ADDR` | YMODEM upload to RAM, crc32 verified |
+| `milk uboot bootram FILE ADDR` | Upload to RAM and `bootm`, no flash write |
+| `milk uboot flash FILE --ram ADDR --offset OFF` | Upload, verify, erase and write flash |
+| `milk script FILE` | Run a YAML or TOML list of steps |
 
-## U-Boot
+Global options: `--profile`, `--config`, `--json`, `--dry-run`. Every command also accepts them after its own name.
+
+U-Boot examples:
 
 ```sh
-milk uboot break                                   # cycle power, spam ^C until prompt
-milk uboot env --json
-milk uboot loady kernel.uImage 0x42000000 --baud 921600   # YMODEM to RAM, crc32 verified
+milk uboot break
+milk uboot loady kernel.uImage 0x42000000 --baud 921600
 milk uboot bootram kernel.uImage 0x42000000 --bootargs 'console=ttyAMA0,115200'
 milk --dry-run uboot loady kernel.uImage 0x42000000
 ```
 
+## Power backends
+
+Set one under `[profiles.NAME].power`:
+
+- `none`: does nothing. Power cycle the board yourself.
+- `manual`: asks you to switch power, then waits for Enter.
+- `tasmota`: HTTP commands, also works with OpenBeken (`http://<ip>/cm?cmnd=Power%20On`).
+- `tuya`: local control through tinytuya, needs the device id and local key.
+- `kasa`: TP-Link plugs through python-kasa.
+- `shell`: your own `on`, `off` and `status` commands.
+
+The Arlec PC191HA (BK7231T/WB2S) ships with Tuya firmware. Use the `tuya` backend with its device id and local key (get both from the tinytuya wizard), or flash OpenBeken and use `tasmota`.
+
 ## Flash safety
 
-Flash writes (`sf erase|write|update`, `nand write|erase`, `mw`/`cp` into a
-profile's `flash_windows`) are refused unless the profile has
-`allow_flash_write = true` **and** the command passes `--i-understand`. Ranges
-overlapping `protected_ranges` (bootloader/env) are always refused. The image
-must be loaded and CRC-verified in the same session first; `milk uboot flash`
-does loady, crc32, then erase and write, and refuses before any transfer if the
-range is not allowed. `--dry-run` prints what would be sent.
-`milk console` and `send --raw` bypass the guard (they are raw passthrough).
+The guard refuses a flash write unless the profile sets `allow_flash_write = true` and the command carries `--i-understand`. Flash writes are `sf erase|write|update`, `nand write|erase`, and `mw` or `cp` into a profile's `flash_windows`. Ranges that overlap `protected_ranges` (bootloader and env) are always refused.
+
+`milk uboot flash` loads the image to RAM, checks its crc32 against the local file, then erases and writes. It checks the target range before it sends any bytes. `--dry-run` prints the commands without sending them.
+
+`milk console` and `send --raw` bypass the guard.
 
 ## Exit codes
 
-0 ok, 1 error, 2 config, 3 timeout, 4 port, 5 safety refusal, 6 verify failed, 7 power.
-With `--json`, errors print `{"ok": false, "error": ..., "code": N}`.
+| Code | Meaning |
+|---|---|
+| 0 | ok |
+| 1 | error |
+| 2 | config |
+| 3 | timeout |
+| 4 | port missing or busy |
+| 5 | safety refusal |
+| 6 | verify failed |
+| 7 | power |
+
+With `--json`, errors print `{"ok": false, "error": "...", "code": N}`.
 
 ## Tests
 
-`pytest` uses a pty-backed fake U-Boot and a fake power backend. No hardware needed.
+`pytest` runs against a pty-backed fake U-Boot and a fake power backend. No hardware needed.

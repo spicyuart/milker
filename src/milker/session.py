@@ -1,4 +1,4 @@
-"""A named serial session: open port, reader thread, rolling buffer, cursors, U-Boot flows."""
+"""One serial session: the open port, a reader thread, a rolling buffer with cursors, and the U-Boot flows."""
 from __future__ import annotations
 import re
 import threading
@@ -89,7 +89,7 @@ class Session:
             return self.base + len(self.data)
 
     def read(self, since: int | None = None, wait: float = 0.0, max_bytes: int = 1 << 20) -> dict:
-        """Bytes after cursor `since` (None = from now: returns only the cursor). Waits up to `wait` s for data."""
+        """Return bytes after cursor `since`. If `since` is None, return only the current cursor. Wait up to `wait` seconds for data."""
         if since is None:
             return {"data": "", "cursor": self.end(), "truncated": False}
         deadline = time.monotonic() + wait
@@ -287,7 +287,7 @@ class Session:
             return res
 
     def _wait_prompt(self, timeout: float) -> None:
-        """Nudge with an empty line until the prompt shows."""
+        """Send empty lines until the prompt shows."""
         end = time.monotonic() + timeout
         while time.monotonic() < end:
             cur = self.end()
@@ -311,7 +311,7 @@ class Session:
         return res
 
     def flash(self, data: bytes, name: str, ram: int, offset: int, baud: int | None, i_understand: bool) -> dict:
-        """loady + CRC verify, then guarded erase + write. Every flash command goes through the Guard."""
+        """loady and crc32 check, then erase and write. Every flash command goes through the Guard."""
         with self.excl:
             size = len(data)
             erase_len = (size + 0xFFFF) & ~0xFFFF

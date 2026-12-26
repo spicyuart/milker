@@ -1,4 +1,4 @@
-"""milkd: owns serial ports and power backends; CLI talks to it over a Unix socket."""
+"""milkd: holds the serial ports and power backends. The CLI talks to it over a Unix socket."""
 from __future__ import annotations
 import json
 import os

@@ -1,18 +1,18 @@
-# Copy to ~/.config/milker/config.toml
+# Copy this file to ~/.config/milker/config.toml
 default_profile = "esp32-ch340"
 
 [profiles.esp32-ch340]
-# Freenove ESP32-WROVER with EN tied to GND, used as a plain CH340 USB-UART.
+# Freenove ESP32-WROVER with EN tied to GND, used as a plain CH340 USB-UART adapter.
 port = "/dev/cu.usbserial-110"      # VID 0x1a86 PID 0x7523
 baud = 115200
-notes = "Camera TX->GPIO3(RX0), RX<-GPIO1(TX0), GND. ESP32 EN to GND."
+notes = "ESP32 EN to GND. Camera TX to GPIO1, camera RX to GPIO3, GND to GND."
 eol = "\n"
-interrupt_key = "\u0003"            # sent repeatedly by `uboot break`
+interrupt_key = "\u0003"            # `uboot break` sends this key repeatedly (Ctrl-C)
 prompt_regex = '(?m)^[^\n]{0,32}(=>|#|>) ?$'
 power = { backend = "none" }        # none | manual | tasmota | tuya | kasa | shell
 allow_flash_write = false
-flash_windows = [["0x14000000", "0x18000000"]]   # memory-mapped flash; `mw` there is a flash write
-protected_ranges = [                 # flash offsets, end exclusive
+flash_windows = [["0x14000000", "0x18000000"]]   # memory-mapped flash; `mw` and `cp` into it count as flash writes
+protected_ranges = [                 # flash offsets; end is exclusive
   { name = "bootloader+env", start = "0x0", end = "0x50000" },
 ]
 
@@ -21,11 +21,11 @@ port = "/dev/cu.usbserial-110"
 baud = 115200
 # Arlec PC191HA with OpenBeken:
 power = { backend = "tasmota", host = "192.168.1.50", off_delay = 3.0 }
-# Stock Tuya firmware:
+# Arlec PC191HA with stock Tuya firmware:
 # power = { backend = "tuya", device_id = "...", address = "192.168.1.50", local_key = "...", version = 3.3 }
 # TP-Link Kasa:
 # power = { backend = "kasa", host = "192.168.1.51" }
-# Anything else:
+# Your own commands:
 # power = { backend = "shell", on = "relayctl on", off = "relayctl off", status = "relayctl state" }
-# Prompt on the keyboard:
+# Ask you to switch power, then wait for Enter:
 # power = { backend = "manual" }
