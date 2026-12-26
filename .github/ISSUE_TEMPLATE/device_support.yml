@@ -1,0 +1,34 @@
+name: Device support request
+description: Ask for a new board, adapter or power device.
+labels: [device]
+body:
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What kind of device
+      options:
+        - Target board or camera
+        - Serial adapter
+        - Power plug or relay
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Make and model
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: What you know
+      description: SoC, bootloader, baud rate, prompt, flash layout, how it is controlled (HTTP, local API, GPIO). Paste a boot log if you have one.
+    validations:
+      required: true
+  - type: checkboxes
+    id: help
+    attributes:
+      label: Can you test it?
+      options:
+        - label: I have the device and can test a pull request.
