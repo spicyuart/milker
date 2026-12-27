@@ -2,6 +2,7 @@
 from __future__ import annotations
 import json
 import os
+import signal
 import socketserver
 import sys
 import threading
@@ -124,6 +125,7 @@ def make_server(path: Path | None = None) -> Server:
 
 def serve() -> None:
     srv = make_server()
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))  # run the cleanup below
     (home() / "d.pid").write_text(str(os.getpid()))
     try:
         srv.serve_forever()

@@ -1,4 +1,5 @@
 import json
+import os
 import zlib
 
 import pytest
@@ -161,7 +162,7 @@ def test_real_daemon_autostart(home):
     assert "would send: 'printenv'" in json.loads(out.output)["data"]
     st = json.loads(r.invoke(cli, ["--json", "daemon", "status"]).output)
     assert st["running"] is True and st["sessions"][0]["name"] == "p:dry"
-    out = r.invoke(cli, ["--json", "daemon", "stop"])
+    out = r.invoke(cli, ["--config", cfg, "--json", "daemon", "stop"])
     assert json.loads(out.output)["was_running"] is True
     assert json.loads(r.invoke(cli, ["--json", "daemon", "status"]).output)["running"] is False
 
@@ -171,3 +172,53 @@ def test_loady_baud_switch(milkd, cfg, dev, home):
     f.write_bytes(b"Z" * 1500)
     _, o = milk(cfg, "uboot", "loady", str(f), "0x42000000", "--baud", "230400")
     assert o["verified"] and dev.bauds == [230400] and o["baud"] == 230400
+
+
+def _real_cfg(home, dev):
+    """Config for a real daemon subprocess. It refuses a port other processes hold, so drop the fake's own slave fd."""
+    os.close(dev.slave)
+    dev.slave = os.dup(dev.master)    # keep dev.close() happy
+    p = home / "real.toml"
+    p.write_text(f'[profiles.t]\nport = "{dev.path}"\nbaud = 115200\n')   # power backend "none": subprocess has no fake
+    return str(p)
+
+
+def _real_daemon(home):
+    import subprocess, sys, time
+    from milker.client import daemon_running
+    p = subprocess.Popen([sys.executable, "-m", "milker.daemon"], env={**__import__("os").environ, "MILKER_HOME": str(home)})
+    for _ in range(100):
+        if daemon_running():
+            return p
+        time.sleep(0.1)
+    p.kill()
+    raise AssertionError("daemon did not start")
+
+
+def test_stop_kills_real_daemon(home, dev):
+    cfg = _real_cfg(home, dev)
+    from milker.client import _alive
+    p = _real_daemon(home)
+    milk(cfg, "open")
+    _, o = milk(cfg, "daemon", "stop")
+    assert o["pids"] == [p.pid]
+    p.wait(timeout=5)
+    assert not _alive(p.pid)
+
+
+def test_force_reclaims_port_from_orphaned_daemon(home, dev):
+    cfg = _real_cfg(home, dev)
+    """The live bug: socket and pidfile are gone, the daemon is alive and still holds the port."""
+    from milker.client import _alive, daemon_running, port_holders
+    p = _real_daemon(home)
+    _, o = milk(cfg, "open")
+    (home / "d.sock").unlink()
+    (home / "d.pid").write_text("1")                        # stale pidfile pointing at someone else
+    assert not daemon_running() and port_holders(o["port"]) == [p.pid]
+    code, _ = milk(cfg, "daemon", "stop", ok=False)         # without --force: refuses, says why
+    assert code != 0 and _alive(p.pid)
+    _, o = milk(cfg, "daemon", "stop", "--force")
+    assert o["pids"] == [p.pid]
+    p.wait(timeout=5)
+    assert not port_holders(dev.path)
+

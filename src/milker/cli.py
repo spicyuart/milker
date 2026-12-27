@@ -10,7 +10,7 @@ from pathlib import Path
 import click
 
 from . import __version__
-from .client import Client, daemon_running, start_daemon
+from .client import Client, daemon_running, start_daemon, stop_daemon
 from .config import Profile, config_path, load_profile
 from .errors import MilkerError
 from .paths import home
@@ -149,19 +149,17 @@ def daemon_start(c):
 
 
 @command(daemon_grp, "stop")
-def daemon_stop(c):
-    """Stop the daemon and close all sessions."""
-    if not daemon_running():
-        return c.out({"running": False, "was_running": False}, "not running")
+@click.option("--force", is_flag=True, help="Also kill our stale daemons holding this profile's port.")
+def daemon_stop(c, force):
+    """Stop the daemon (SIGTERM, then SIGKILL) and confirm the process and port are free."""
     try:
-        Client(False).connect().call(op="shutdown")
+        port = c.profile.port
     except MilkerError:
-        pass
-    for _ in range(50):
-        if not daemon_running():
-            break
-        time.sleep(0.1)
-    c.out({"running": False, "was_running": True}, "stopped")
+        port = None
+    if force and not port:
+        raise MilkerError("--force needs a profile with a port")
+    pids = stop_daemon(port, force)
+    c.out({"running": False, "was_running": bool(pids), "pids": pids}, f"stopped {pids}" if pids else "not running")
 
 
 @command(daemon_grp, "status")
