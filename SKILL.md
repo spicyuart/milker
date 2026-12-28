@@ -71,6 +71,10 @@ Run `--dry-run` first when unsure. It sends nothing.
 
 It exits 3 if no prompt appears within `--timeout` (default 60 s).
 
+`loady`, `bootram` and `flash` send in `--chunk` pieces (default `0x40000`; `0` sends one transfer). Each chunk is crc32-checked on the device and resent up to 4 times, and `chunks_resent` in the result counts the resends. Some U-Boot builds leave YMODEM mid-transfer; milk sees console text instead of ACKs, cancels, gets the prompt back and resends that chunk. The YMODEM bytes are traced in the session log as `[tx N seq S]` and `<hex>`.
+
+If `power cycle` does not reset the board (no boot banner after it), raise `off_delay` in the profile's `power` table. Some cameras need 15 s.
+
 ## Flashing
 
 ```sh

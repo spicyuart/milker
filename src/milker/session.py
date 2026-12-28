@@ -203,13 +203,8 @@ class Session:
             raise VerifyError(f"cannot parse crc32 output: {out!r}")
         return int(m.group(1), 16)
 
-    def loady(self, data: bytes, name: str, addr: int, baud: int | None = None, verify: bool = True) -> dict:
-        crc_local = zlib.crc32(data) & 0xFFFFFFFF
-        info = {"addr": hex(addr), "size": len(data), "crc32_local": f"{crc_local:08x}"}
-        if self.dry_run:
-            self.send(f"loady {addr:x}" + (f" {baud}" if baud else ""))
-            self.send(f"crc32 {addr:x} {len(data):x}")
-            return {**info, "dry_run": True, "verified": False}
+    def _loady_once(self, data: bytes, name: str, addr: int, baud: int | None) -> None:
+        """One loady transfer of data to addr. Raises VerifyError if it breaks off."""
         with self.excl:
             old = self.port.baud
             ser = self.port.ser
@@ -222,11 +217,16 @@ class Session:
                     def read1(t):
                         ser.timeout = t
                         b = ser.read(1)
-                        if b and not started[0]:
-                            self._append(b)
+                        if b:
+                            if started[0]:  # protocol bytes: trace to the log file only
+                                self.log.write(b"<%02x>" % b[0])
+                            else:
+                                self._append(b)
                         return b[0] if b else None
 
                     def write(b):
+                        if started[0] and len(b) > 2:
+                            self.log.write(b"[tx %d seq %d]" % (len(b), b[1]))
                         ser.write(b)
                         ser.flush()
 
@@ -259,7 +259,17 @@ class Session:
                         return b
                     try:
                         ymodem.send_file(read1_proto, write, name, data)
+                    except VerifyError:
+                        # stop the receiver if it is still in YMODEM, then leave
+                        # anything else at the prompt with Ctrl-C
+                        started[0] = False
+                        write(bytes([ymodem.CAN]) * 8)
+                        time.sleep(1.0)
+                        write(b"\x03")
+                        raise
                     finally:
+                        self.log.write(b"\n")
+                        self.log.flush()
                         started[0] = False
                         if baud:  # "## Switch baudrate to 115200 bps and press ESC ..."
                             text.clear()
@@ -274,7 +284,44 @@ class Session:
             finally:
                 self.raw_mode = False
             self._wait_prompt(timeout=15)
-            res = {**info, "baud": baud or old}
+
+    def loady(self, data: bytes, name: str, addr: int, baud: int | None = None, verify: bool = True,
+              chunk: int = 0x40000, retries: int = 4) -> dict:
+        """YMODEM data to addr in chunks of `chunk` bytes (0 = one transfer). Each chunk
+        is crc32-checked on the device and resent up to `retries` times, so a receiver
+        that drops out mid-transfer costs one chunk, not the whole file."""
+        crc_local = zlib.crc32(data) & 0xFFFFFFFF
+        info = {"addr": hex(addr), "size": len(data), "crc32_local": f"{crc_local:08x}"}
+        if self.dry_run:
+            self.send(f"loady {addr:x}" + (f" {baud}" if baud else ""))
+            self.send(f"crc32 {addr:x} {len(data):x}")
+            return {**info, "dry_run": True, "verified": False}
+        step = chunk if chunk and chunk < len(data) else len(data)
+        resent = 0
+        with self.excl:
+            old = self.port.baud
+            for off in range(0, max(len(data), 1), max(step, 1)):
+                part = data[off:off + step]
+                for attempt in range(retries + 1):
+                    err = None
+                    try:
+                        self._loady_once(part, f"{name}@{off:x}" if step < len(data) else name, addr + off, baud)
+                        if verify:
+                            remote = self.crc32_remote(addr + off, len(part))
+                            if remote != zlib.crc32(part) & 0xFFFFFFFF:
+                                err = f"crc32 mismatch in chunk at +0x{off:x}"
+                    except VerifyError as e:
+                        err = str(e)
+                        if self.port.baud != old:
+                            self.port.set_baud(old)
+                        self._wait_prompt(timeout=15)
+                    if err is None:
+                        break
+                    resent += 1
+                    self._append(f"\n[milker: chunk +0x{off:x} try {attempt + 1}: {err}]\n".encode())
+                else:
+                    raise VerifyError(f"loady: chunk at +0x{off:x} failed {retries + 1} times: {err}")
+            res = {**info, "baud": baud or old, "chunk": step, "chunks_resent": resent}
             if verify:
                 remote = self.crc32_remote(addr, len(data))
                 res["crc32_remote"] = f"{remote:08x}"
@@ -301,8 +348,8 @@ class Session:
         raise ExpectTimeout("no prompt after transfer")
 
     def bootram(self, data: bytes, name: str, addr: int, baud: int | None = None,
-                bootargs: str | None = None, bootm_args: str = "") -> dict:
-        res = self.loady(data, name, addr, baud)
+                bootargs: str | None = None, bootm_args: str = "", chunk: int = 0x40000) -> dict:
+        res = self.loady(data, name, addr, baud, chunk=chunk)
         if bootargs:
             self.run(f"setenv bootargs {bootargs}")
         cmd = f"bootm {addr:x} {bootm_args}".strip()
@@ -310,7 +357,8 @@ class Session:
         res.update({"booted": cmd, "cursor": r["cursor"]})
         return res
 
-    def flash(self, data: bytes, name: str, ram: int, offset: int, baud: int | None, i_understand: bool) -> dict:
+    def flash(self, data: bytes, name: str, ram: int, offset: int, baud: int | None, i_understand: bool,
+              chunk: int = 0x40000) -> dict:
         """loady and crc32 check, then erase and write. Every flash command goes through the Guard."""
         with self.excl:
             size = len(data)
@@ -324,7 +372,7 @@ class Session:
                     self.guard.check(c)
             finally:
                 self.guard.verified.pop()
-            res = self.loady(data, name, ram, baud, verify=True)  # CRC verified before erase
+            res = self.loady(data, name, ram, baud, verify=True, chunk=chunk)  # CRC verified before erase
             if self.dry_run:
                 res["would_run"] = cmds
                 return res

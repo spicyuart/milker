@@ -26,28 +26,49 @@ def _block(seq: int, payload: bytes, size: int) -> bytes:
 
 def send_file(read1: Callable[[float], int | None], write: Callable[[bytes], None],
               name: str, data: bytes, timeout: float = 15.0,
-              progress: Callable[[int, int], None] | None = None) -> None:
-    """read1(timeout) returns one byte value or None. Raises VerifyError on failure."""
+              progress: Callable[[int, int], None] | None = None,
+              max_junk: int = 64) -> None:
+    """read1(timeout) returns one byte value or None. Raises VerifyError on failure.
+
+    More than max_junk non-protocol bytes from the receiver means it has left
+    YMODEM (some U-Boot builds drop out mid-transfer and echo the rest as shell
+    input), so the transfer stops instead of typing the file into the shell."""
+    junk = [0]
+    counting = [False]  # the console text before the first 'C' is not junk
 
     def wait_for(want: tuple, t: float) -> int:
         end = time.monotonic() + t
         while time.monotonic() < end:
             b = read1(0.1)
+            if b is None:
+                continue
             if b in want:
                 return b
             if b == CAN:
                 raise VerifyError("receiver cancelled the transfer")
+            if counting[0] and b not in (ACK, NAK, CRC):
+                junk[0] += 1
+                if junk[0] > max_junk:
+                    raise VerifyError("ymodem: receiver left the transfer (console text instead of ACK)")
         raise VerifyError(f"ymodem: timeout waiting for {[hex(w) for w in want]}")
 
     def send_block(blk: bytes) -> None:
+        # A lost byte leaves the receiver waiting mid-block, a lost ACK leaves us
+        # waiting: resend either way (receivers ACK a repeated seq).
         for _ in range(10):
             write(blk)
-            r = wait_for((ACK, NAK), 10)
+            try:
+                r = wait_for((ACK, NAK), 5)
+            except VerifyError as e:
+                if "timeout" not in str(e):
+                    raise
+                continue
             if r == ACK:
                 return
-        raise VerifyError("ymodem: too many NAKs")
+        raise VerifyError(f"ymodem: block {blk[1]} not acknowledged after 10 tries")
 
     wait_for((CRC,), timeout)
+    counting[0] = True
     header = f"{os.path.basename(name)}\0{len(data)}\0".encode()
     send_block(_block(0, header, 128))
     wait_for((CRC,), 5)

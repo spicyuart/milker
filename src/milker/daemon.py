@@ -82,11 +82,12 @@ def handle(st: State, req: dict) -> dict:
     if op in ("loady", "bootram", "flash"):
         data = Path(req["file"]).read_bytes()
         name, addr, baud = req["file"], int(req["addr"], 0), req.get("baud")
+        chunk = int(str(req.get("chunk", 0x40000)), 0)
         if op == "loady":
-            return s.loady(data, name, addr, baud)
+            return s.loady(data, name, addr, baud, chunk=chunk)
         if op == "bootram":
-            return s.bootram(data, name, addr, baud, req.get("bootargs"), req.get("bootm_args", ""))
-        return s.flash(data, name, addr, int(req["offset"], 0), baud, req.get("i_understand", False))
+            return s.bootram(data, name, addr, baud, req.get("bootargs"), req.get("bootm_args", ""), chunk=chunk)
+        return s.flash(data, name, addr, int(req["offset"], 0), baud, req.get("i_understand", False), chunk=chunk)
     raise MilkerError(f"unknown op {op!r}")
 
 

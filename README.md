@@ -48,7 +48,7 @@ The daemon starts on first use. Manage it with `milk daemon start|stop|status`. 
 | `milk power on\|off\|cycle\|status` | Control power |
 | `milk uboot break` | Cycle power, send the interrupt key until the U-Boot prompt |
 | `milk uboot env` / `run CMD` | Run `printenv` / one U-Boot command |
-| `milk uboot loady FILE ADDR` | YMODEM upload to RAM, crc32 verified |
+| `milk uboot loady FILE ADDR` | YMODEM upload to RAM in 256 KiB chunks, each crc32 verified and resent on failure |
 | `milk uboot bootram FILE ADDR` | Upload to RAM and `bootm`, no flash write |
 | `milk uboot flash FILE --ram ADDR --offset OFF` | Upload, verify, erase and write flash |
 | `milk script FILE` | Run a YAML or TOML list of steps |

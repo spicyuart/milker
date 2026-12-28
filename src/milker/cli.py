@@ -331,9 +331,10 @@ def uboot_run(c, cmd, timeout, i_understand):
 @arg("file", type=click.Path(exists=True, dir_okay=False))
 @arg("addr")
 @opt("--baud", type=int, default=None, help="Switch to this baud for the transfer.")
-def uboot_loady(c, file, addr, baud):
+@opt("--chunk", default="0x40000", help="Send in chunks of this many bytes, each crc32-checked and resent on failure (0 = one transfer).")
+def uboot_loady(c, file, addr, baud, chunk):
     """Upload FILE to RAM at ADDR over YMODEM, then check its crc32."""
-    r = c.call(op="loady", file=str(Path(file).resolve()), addr=addr, baud=baud)
+    r = c.call(op="loady", file=str(Path(file).resolve()), addr=addr, baud=baud, chunk=chunk)
     c.out(r, f"loaded {r['size']} bytes at {r['addr']}; crc32 {r.get('crc32_remote', 'not verified')} verified={r['verified']}")
 
 
@@ -343,9 +344,10 @@ def uboot_loady(c, file, addr, baud):
 @opt("--baud", type=int, default=None)
 @opt("--bootargs", default=None)
 @opt("--bootm-args", default="")
-def uboot_bootram(c, file, addr, baud, bootargs, bootm_args):
+@opt("--chunk", default="0x40000", help="Send in chunks of this many bytes, each crc32-checked and resent on failure (0 = one transfer).")
+def uboot_bootram(c, file, addr, baud, bootargs, bootm_args, chunk):
     """Upload a kernel to RAM and run bootm. Writes no flash."""
-    r = c.call(op="bootram", file=str(Path(file).resolve()), addr=addr, baud=baud, bootargs=bootargs, bootm_args=bootm_args)
+    r = c.call(op="bootram", file=str(Path(file).resolve()), addr=addr, baud=baud, bootargs=bootargs, bootm_args=bootm_args, chunk=chunk)
     c.out(r, f"loaded; sent {r['booted']}; follow with `milk read --since {r['cursor']} --wait 5`")
 
 
@@ -355,9 +357,10 @@ def uboot_bootram(c, file, addr, baud, bootargs, bootm_args):
 @opt("--offset", required=True, help="Flash offset to write to.")
 @opt("--baud", type=int, default=None)
 @opt("--i-understand", is_flag=True)
-def uboot_flash(c, file, ram, offset, baud, i_understand):
+@opt("--chunk", default="0x40000", help="Send in chunks of this many bytes, each crc32-checked and resent on failure (0 = one transfer).")
+def uboot_flash(c, file, ram, offset, baud, i_understand, chunk):
     """Load FILE to RAM, check its crc32, then sf erase and sf write. Needs allow_flash_write and --i-understand."""
-    c.out(c.call(op="flash", file=str(Path(file).resolve()), addr=ram, offset=offset, baud=baud, i_understand=i_understand))
+    c.out(c.call(op="flash", file=str(Path(file).resolve()), addr=ram, offset=offset, baud=baud, i_understand=i_understand, chunk=chunk))
 
 
 # ---------------------------------------------------------------- script

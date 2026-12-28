@@ -222,3 +222,13 @@ def test_force_reclaims_port_from_orphaned_daemon(home, dev):
     p.wait(timeout=5)
     assert not port_holders(dev.path)
 
+
+
+def test_loady_chunked_resends_after_dropout(milkd, cfg, dev, home):
+    dev.drop_after_blocks = 1          # the receiver leaves YMODEM inside the first chunk
+    f = home / "k.bin"
+    blob = os.urandom(5000)
+    f.write_bytes(blob)
+    _, o = milk(cfg, "uboot", "loady", str(f), "0x42000000", "--chunk", "2048")
+    assert o["verified"] and o["chunk"] == 2048 and o["chunks_resent"] == 1
+    assert dev._read(0x42000000, len(blob)) == blob

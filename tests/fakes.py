@@ -17,6 +17,7 @@ class FakeUBoot:
         self.master, slave = pty.openpty()
         self.path = os.ttyname(slave)
         tty.setraw(self.master)
+        os.set_blocking(self.master, False)
         self.slave = slave  # keep open so the master never sees EIO (macOS)
         self.mem: dict[int, bytes] = {}
         self.flash = bytearray(b"\xff" * 0x200000)
@@ -27,6 +28,7 @@ class FakeUBoot:
         self.booted = False
         self.env = {"bootcmd": "sf probe 0; sf read 0x42000000 0x50000 0x300000; bootm", "baudrate": "115200"}
         self.corrupt_loady = False
+        self.drop_after_blocks = None  # leave YMODEM silently after N data blocks, once
         self.bauds = []
         self.t = threading.Thread(target=self._run, daemon=True)
         self.t.start()
@@ -77,7 +79,10 @@ class FakeUBoot:
                     self.say("=> ")
                 else:
                     buf += bytes([ch])
-                    os.write(self.master, bytes([ch]))  # echo
+                    try:
+                        os.write(self.master, bytes([ch]))  # echo; dropped when the reader is not reading, like a UART
+                    except BlockingIOError:
+                        pass
 
     def _cmd(self, line: str):
         t = line.split()
@@ -101,7 +106,7 @@ class FakeUBoot:
                     pass
         elif t[0] == "crc32":
             a, n = int(t[1], 16), int(t[2], 16)
-            data = self.mem.get(a, b"")[:n]
+            data = self._read(a, n)
             self.say(f"==> crc32 for {a:08x} ... {a+n-1:08x} ==> {zlib.crc32(data) & 0xffffffff:08x}\n")
         elif t[0] == "bootm":
             self.booted = True
@@ -112,6 +117,14 @@ class FakeUBoot:
             pass
         else:
             self.say(f"Unknown command '{t[0]}'\n")
+
+    def _read(self, a, n):
+        out = bytearray(n)
+        for s0, d in self.mem.items():
+            lo, hi = max(a, s0), min(a + n, s0 + len(d))
+            if lo < hi:
+                out[lo - a:hi - a] = d[lo - s0:hi - s0]
+        return bytes(out)
 
     def _ymodem_recv(self, addr):
         buf = b""
@@ -134,6 +147,8 @@ class FakeUBoot:
         data = b""
         while True:
             c = need(1)
+            if c == b"":
+                return  # sender gave up
             if c == b"\x04":
                 os.write(self.master, b"\x15")   # strict NAK on first EOT
                 need(1)
@@ -148,6 +163,9 @@ class FakeUBoot:
             if int.from_bytes(crc, "big") != ymodem.crc16(payload):
                 os.write(self.master, b"\x15")
                 continue
+            if self.drop_after_blocks is not None and len(data) // 1024 >= self.drop_after_blocks:
+                self.drop_after_blocks = None
+                return  # like the HiSilicon U-Boot: back to the shell, the rest is typed in
             data += payload
             os.write(self.master, b"\x06")
         data = data[:total]
