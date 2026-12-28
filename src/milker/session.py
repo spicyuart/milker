@@ -283,7 +283,7 @@ class Session:
                         ser.timeout = 0.05
             finally:
                 self.raw_mode = False
-            self._wait_prompt(timeout=15)
+            self._wait_prompt(timeout=30)
 
     def loady(self, data: bytes, name: str, addr: int, baud: int | None = None, verify: bool = True,
               chunk: int = 0x40000, retries: int = 4) -> dict:
@@ -314,7 +314,7 @@ class Session:
                         err = str(e)
                         if self.port.baud != old:
                             self.port.set_baud(old)
-                        self._wait_prompt(timeout=15)
+                        self._wait_prompt(timeout=30)
                     if err is None:
                         break
                     resent += 1
@@ -334,14 +334,22 @@ class Session:
             return res
 
     def _wait_prompt(self, timeout: float) -> None:
-        """Send empty lines until the prompt shows."""
+        """Wait for the line to go quiet, then send empty lines until the prompt shows.
+
+        U-Boot's YMODEM cleanup drains input until the line has been idle for a
+        while, so a nudge sent too early is eaten and keeps the drain going."""
         end = time.monotonic() + timeout
         while time.monotonic() < end:
+            last, quiet_since = self.end(), time.monotonic()
+            while time.monotonic() - quiet_since < 2.5 and time.monotonic() < end:
+                time.sleep(0.25)
+                if self.end() != last:
+                    last, quiet_since = self.end(), time.monotonic()
             cur = self.end()
             self.port.write(self.profile.eol.encode())
             try:
-                self.expect(self.profile.prompt_regex, since=cur, timeout=1.0)
-                time.sleep(0.2)  # let any extra prompt from earlier nudges arrive
+                self.expect(self.profile.prompt_regex, since=cur, timeout=1.5)
+                time.sleep(0.2)  # let any extra prompt arrive
                 return
             except ExpectTimeout:
                 continue
