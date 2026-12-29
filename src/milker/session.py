@@ -19,7 +19,7 @@ MAX_BUF = 4 * 1024 * 1024
 class Session:
     def __init__(self, name: str, profile: Profile, dry_run: bool = False):
         self.name, self.profile, self.dry_run = name, profile, dry_run
-        self.port = Port(profile.port, profile.baud, dry_run)
+        self.port = Port(profile.port, profile.baud, dry_run, profile.dtr, profile.rts)
         self.power = make_power(profile.power, dry_run)
         self.guard = Guard(profile)
         self.data = bytearray()

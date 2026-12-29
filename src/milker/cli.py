@@ -115,6 +115,60 @@ def cli(ctx, config, profile, as_json, dry_run):
     ctx.meta["milker.json"] = as_json
 
 
+# ---------------------------------------------------------------- esp32 bridge board
+esp32_grp = click.Group("esp32", help="Manage the MicroPython ESP32 UART bridge on the profile's port.")
+cli.add_command(esp32_grp)
+
+
+def esp32_port(c: Ctx) -> str:
+    """Release the profile's port from milkd and return it."""
+    if daemon_running():
+        c.client.call(op="close", name=c.profile.name)
+    return c.profile.port
+
+
+@command(esp32_grp, "repl")
+def esp32_repl(c):
+    """Reset the board into the MicroPython REPL (stops the bridge). Then use `milk esp32 exec`, or mpremote."""
+    from . import esp32
+    esp32.reset(esp32_port(c), True)
+    c.out({"repl": True}, "REPL ready.")
+
+
+@command(esp32_grp, "exec")
+@arg("code")
+def esp32_exec(c, code):
+    """Reset into the REPL, run one line of Python, print the result. The bridge stays off until `milk esp32 bridge`."""
+    from . import esp32
+    port = esp32_port(c)
+    esp32.reset(port, True)
+    out = esp32.mpremote(port, "exec", code)
+    c.out({"output": out}, out)
+
+
+@command(esp32_grp, "install")
+@opt("--file", "file", default=None, help="MicroPython file to install as main.py (default: esp32/main.py).")
+def esp32_install(c, file):
+    """Reset into the REPL, copy main.py to the board and start the bridge."""
+    from . import esp32
+    src = Path(file) if file else esp32.BRIDGE
+    if not src.is_file():
+        raise MilkerError(f"no such file: {src}")
+    port = esp32_port(c)
+    esp32.reset(port, True)
+    esp32.mpremote(port, "cp", str(src), ":main.py")
+    esp32.reset(port, False)
+    c.out({"installed": str(src)}, f"installed {src}; bridge starting")
+
+
+@command(esp32_grp, "bridge")
+def esp32_bridge(c):
+    """Reset the board so it starts the bridge."""
+    from . import esp32
+    esp32.reset(esp32_port(c), False)
+    c.out({"bridge": True}, "bridge starting")
+
+
 # ---------------------------------------------------------------- config / ports
 config_grp = click.Group("config", help="Inspect the config.")
 cli.add_command(config_grp)

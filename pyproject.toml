@@ -14,6 +14,7 @@ dependencies = ["click>=8", "pyserial>=3.5", "pyyaml>=6", "tomli>=2; python_vers
 [project.optional-dependencies]
 tuya = ["tinytuya"]
 kasa = ["python-kasa"]
+esp32 = ["mpremote"]
 dev = ["pytest", "ruff"]
 
 [project.scripts]

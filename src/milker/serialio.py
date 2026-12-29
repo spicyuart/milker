@@ -39,8 +39,10 @@ def port_holders(path: str) -> list[dict]:
 
 
 class Port:
-    def __init__(self, path: str, baud: int = 115200, dry_run: bool = False):
+    def __init__(self, path: str, baud: int = 115200, dry_run: bool = False,
+                 dtr: bool | None = None, rts: bool | None = None):
         self.path, self.baud, self.dry_run = path, baud, dry_run
+        self.dtr, self.rts = dtr, rts
         self.ser: serial.Serial | None = None
 
     # -- lifecycle
@@ -54,7 +56,14 @@ class Port:
             who = ", ".join(f"pid {h['pid']} ({h['command']})" for h in holders)
             raise PortError(f"port {self.path} is busy: held by {who}")
         try:
-            self.ser = serial.Serial(self.path, self.baud, timeout=0.05, exclusive=True)
+            ser = serial.Serial(None, self.baud, timeout=0.05, exclusive=True)
+            ser.port = self.path
+            if self.dtr is not None:
+                ser.dtr = self.dtr  # set before open so a USB-serial bridge sees no reset pulse
+            if self.rts is not None:
+                ser.rts = self.rts
+            ser.open()
+            self.ser = ser
         except (serial.SerialException, OSError) as e:
             raise PortError(f"cannot open {self.path}: {e}")
         return self
