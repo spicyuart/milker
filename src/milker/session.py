@@ -227,8 +227,17 @@ class Session:
                     def write(b):
                         if started[0] and len(b) > 2:
                             self.log.write(b"[tx %d seq %d]" % (len(b), b[1]))
-                        ser.write(b)
-                        ser.flush()
+                        n = self.profile.tx_slice
+                        if not n or len(b) <= n:
+                            ser.write(b)
+                            ser.flush()
+                            return
+                        # a slow bridge (e.g. a MicroPython UART bridge) drops bytes from a 1 KiB burst
+                        gap = n * 10 / self.port.baud
+                        for i in range(0, len(b), n):
+                            ser.write(b[i:i + n])
+                            ser.flush()
+                            time.sleep(gap)
 
                     def wait_text(rx: bytes, t: float):
                         end = time.monotonic() + t

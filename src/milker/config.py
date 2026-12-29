@@ -32,6 +32,7 @@ class Profile:
     power: dict = field(default_factory=lambda: {"backend": "none"})
     dtr: bool | None = None  # modem line level to set while opening; None leaves the OS default
     rts: bool | None = None
+    tx_slice: int = 0  # loady: write at most this many bytes at a time, paced at the line rate (0 = whole block)
     allow_flash_write: bool = False
     flash_windows: list = field(default_factory=lambda: [(0x14000000, 0x18000000)])
     protected_ranges: list = field(default_factory=lambda: [("bootloader+env", 0x0, 0x50000)])
@@ -47,6 +48,8 @@ class Profile:
         for k in ("dtr", "rts"):
             if k in d:
                 setattr(p, k, bool(d[k]))
+        if "tx_slice" in d:
+            p.tx_slice = int(d["tx_slice"])
         if "power" in d:
             p.power = dict(d["power"])
         if "allow_flash_write" in d:
@@ -67,7 +70,7 @@ class Profile:
         return {
             "name": self.name, "port": self.port, "baud": self.baud, "notes": self.notes,
             "eol": self.eol, "interrupt_key": self.interrupt_key, "prompt_regex": self.prompt_regex,
-            "dtr": self.dtr, "rts": self.rts,
+            "dtr": self.dtr, "rts": self.rts, "tx_slice": self.tx_slice,
             "power": self.power, "allow_flash_write": self.allow_flash_write,
             "flash_windows": [[hex(a), hex(b)] for a, b in self.flash_windows],
             "protected_ranges": [{"name": n, "start": hex(a), "end": hex(b)} for n, a, b in self.protected_ranges],
