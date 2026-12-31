@@ -2,9 +2,11 @@
 from __future__ import annotations
 import json
 import os
+import re
 import select
 import sys
 import time
+import zlib
 from pathlib import Path
 
 import click
@@ -415,6 +417,82 @@ def uboot_bootram(c, file, addr, baud, bootargs, bootm_args, chunk):
 def uboot_flash(c, file, ram, offset, baud, i_understand, chunk):
     """Load FILE to RAM, check its crc32, then sf erase and sf write. Needs allow_flash_write and --i-understand."""
     c.out(c.call(op="flash", file=str(Path(file).resolve()), addr=ram, offset=offset, baud=baud, i_understand=i_understand, chunk=chunk))
+
+
+MD_LINE = re.compile(r"^[0-9a-fA-F]{8}: ((?:[0-9a-fA-F]{2} ){16})", re.M)
+
+
+@command(uboot_grp, "dump")
+@arg("out", type=click.Path(dir_okay=False))
+@opt("--offset", default="0x0", help="First flash offset to read.")
+@opt("--size", default="0x1000000", help="Bytes to read.")
+@opt("--ram", default="0x42000000", help="RAM address for sf read.")
+@opt("--chunk", default="0x4000", help="Bytes per sf read / md.b round (keep the md.b text under the daemon's 4 MiB buffer).")
+@opt("--retries", type=int, default=4)
+@opt("--like", type=click.Path(exists=True, dir_okay=False), default=None,
+     help="Reference image of the same flash (e.g. another unit's dump): a chunk whose crc32 matches it is copied from it, not sent.")
+def uboot_dump(c, out, offset, size, ram, chunk, retries, like):
+    """Read flash to OUT over the console: sf read, crc32, md.b, compare. Reads only.
+
+    Chunks that are all 0xFF or all 0x00 (by the device's crc32) are filled in
+    without md.b. OUT.csv lists each chunk's offset, crc32 and how it was got;
+    a rerun skips the chunks already in it. With --like, only chunks whose
+    crc32 differs from the reference image are sent."""
+    off0, total, ramv, step = (int(x, 0) for x in (offset, size, ram, chunk))
+    outp, csvp = Path(out), Path(out + ".csv")
+    done = {}
+    if csvp.exists():
+        for line in csvp.read_text().splitlines():
+            o, crc, how = line.split()
+            done[int(o, 16)] = (int(crc, 16), how)
+    if not outp.exists():
+        outp.write_bytes(b"\xff" * total)
+    fills = {zlib.crc32(b"\xff" * step) & 0xFFFFFFFF: b"\xff", zlib.crc32(b"\0" * step) & 0xFFFFFFFF: b"\0"}
+    secs = step * 5 / (c.profile.baud / 10) + 30  # md.b prints about 4.7 chars per byte
+    c.call(op="run", cmd="sf probe 0", timeout=10)
+    ref = Path(like).read_bytes() if like else None
+    stats = {"ok": 0, "filled": 0, "ref": 0, "resent": 0, "skipped": 0}
+    with open(outp, "r+b") as f, open(csvp, "a") as log:
+        for off in range(off0, off0 + total, step):
+            if off in done:
+                stats["skipped"] += 1
+                continue
+            for attempt in range(retries + 1):
+                c.call(op="run", cmd=f"sf read {ramv:x} {off:x} {step:x}", timeout=30)
+                r = c.call(op="run", cmd=f"crc32 {ramv:x} {step:x}", timeout=30)
+                m = re.search(r"==>\s*([0-9a-fA-F]{8})\b", r["output"])
+                if not m:
+                    raise MilkerError(f"cannot parse crc32 output at 0x{off:x}: {r['output']!r}")
+                want = int(m.group(1), 16)
+                if want in fills:
+                    blk, how = fills[want] * step, "fill-" + fills[want].hex()
+                    stats["filled"] += 1
+                    break
+                rblk = ref[off:off + step] if ref is not None else b""
+                if len(rblk) == step and zlib.crc32(rblk) & 0xFFFFFFFF == want:
+                    blk, how = rblk, "ref"
+                    stats["ref"] += 1
+                    break
+                txt = c.call(op="run", cmd=f"md.b {ramv:x} {step:x}", timeout=secs)["output"]
+                blk = bytes.fromhex("".join(MD_LINE.findall(txt)))
+                if len(blk) == step and zlib.crc32(blk) & 0xFFFFFFFF == want:
+                    how = "ok"
+                    stats["ok"] += 1
+                    break
+                stats["resent"] += 1
+                click.echo(f"0x{off:x} bad read ({len(blk)} bytes), try {attempt + 1}", err=True)
+            else:
+                raise MilkerError(f"chunk 0x{off:x} failed {retries + 1} times")
+            f.seek(off - off0)
+            f.write(blk)
+            f.flush()
+            log.write(f"0x{off:x} {want:08x} {how}\n")
+            log.flush()
+            if not c.json:
+                click.echo(f"0x{off:x} {want:08x} {how}")
+    data = outp.read_bytes()
+    c.out({"out": str(outp), "size": len(data), "crc32": f"{zlib.crc32(data) & 0xFFFFFFFF:08x}", **stats},
+          f"{outp}: {len(data)} bytes, crc32 {zlib.crc32(data) & 0xFFFFFFFF:08x}, {stats}")
 
 
 # ---------------------------------------------------------------- script

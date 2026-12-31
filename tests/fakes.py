@@ -28,6 +28,7 @@ class FakeUBoot:
         self.booted = False
         self.env = {"bootcmd": "sf probe 0; sf read 0x42000000 0x50000 0x300000; bootm", "baudrate": "115200"}
         self.corrupt_loady = False
+        self.md_flip_once = False
         self.drop_after_blocks = None  # leave YMODEM silently after N data blocks, once
         self.bauds = []
         self.t = threading.Thread(target=self._run, daemon=True)
@@ -38,6 +39,15 @@ class FakeUBoot:
             os.write(self.master, s.replace("\n", "\r\n").encode())
         except OSError:
             pass  # no reader attached yet
+
+    def say_all(self, s: str):
+        """Long output (md.b): wait for the reader instead of dropping bytes."""
+        b = s.replace("\n", "\r\n").encode()
+        while b:
+            try:
+                b = b[os.write(self.master, b):]
+            except BlockingIOError:
+                time.sleep(0.005)
 
     def reboot(self):
         self.say("\nU-Boot 2016.11 (fake)\nHit any key to stop autoboot:  0\n")
@@ -111,6 +121,20 @@ class FakeUBoot:
         elif t[0] == "bootm":
             self.booted = True
             self.say("## Booting kernel\nStarting kernel ...\n")
+        elif t[0] == "sf" and len(t) == 5 and t[1] == "read":
+            a, o, n = (int(x, 16) for x in t[2:])
+            self.mem[a] = bytes(self.flash[o:o + n])
+            self.say(f"SF: {n} bytes @ {o:#x} Read: OK\n")
+        elif t[0] == "md.b":
+            a, n = int(t[1], 16), int(t[2], 16)
+            d = self._read(a, n)
+            if self.md_flip_once:  # one byte garbled on the line, as serial noise would give
+                self.md_flip_once = False
+                d = bytes([d[0] ^ 1]) + d[1:]
+            for i in range(0, n, 16):
+                row = d[i:i + 16]
+                self.say_all(f"{a + i:08x}: " + "".join(f"{b:02x} " for b in row) + "   "
+                         + "".join(chr(b) if 32 <= b < 127 else "." for b in row) + "\n")
         elif t[0] == "sf":
             self.say("ok\n")
         elif t[0] in ("setenv",):

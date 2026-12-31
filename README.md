@@ -51,6 +51,7 @@ The daemon starts on first use. Manage it with `milk daemon start|stop|status`. 
 | `milk uboot loady FILE ADDR` | YMODEM upload to RAM in 256 KiB chunks, each crc32 verified and resent on failure |
 | `milk uboot bootram FILE ADDR` | Upload to RAM and `bootm`, no flash write |
 | `milk uboot flash FILE --ram ADDR --offset OFF` | Upload, verify, erase and write flash |
+| `milk uboot dump OUT` | Read flash to a file with `sf read`, `crc32` and `md.b`; resumes from `OUT.csv` |
 | `milk script FILE` | Run a YAML or TOML list of steps |
 
 Global options: `--profile`, `--config`, `--json`, `--dry-run`. Every command also accepts them after its own name.

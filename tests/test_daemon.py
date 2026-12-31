@@ -232,3 +232,30 @@ def test_loady_chunked_resends_after_dropout(milkd, cfg, dev, home):
     _, o = milk(cfg, "uboot", "loady", str(f), "0x42000000", "--chunk", "2048")
     assert o["verified"] and o["chunk"] == 2048 and o["chunks_resent"] == 1
     assert dev._read(0x42000000, len(blob)) == blob
+
+
+def test_uboot_dump_reads_flash_resends_and_resumes(milkd, cfg, dev, home):
+    blob = bytes((i * 7 + 3) & 0xFF for i in range(0x800)) + b"#>\n=> " * 64
+    dev.flash[0x1000:0x1000 + len(blob)] = blob
+    dev.flash[0x2000:0x2800] = b"\0" * 0x800
+    dev.md_flip_once = True
+    out = home / "d.bin"
+    _, o = milk(cfg, "uboot", "dump", str(out), "--offset", "0x0", "--size", "0x4000", "--chunk", "0x800")
+    assert out.read_bytes() == bytes(dev.flash[:0x4000])
+    assert o["resent"] == 1 and o["filled"] == 6 and o["ok"] == 2
+    rows = (home / "d.bin.csv").read_text().split("\n")
+    assert rows[0] == "0x0 %08x fill-ff" % (zlib.crc32(b"\xff" * 0x800))
+    _, o = milk(cfg, "uboot", "dump", str(out), "--size", "0x4000", "--chunk", "0x800")
+    assert o["skipped"] == 8 and o["ok"] == 0
+
+
+def test_uboot_dump_like_sends_only_differing_chunks(milkd, cfg, dev, home):
+    dev.flash[0:0x2000] = bytes((i * 5 + 1) & 0xFF for i in range(0x2000))
+    ref = bytearray(dev.flash[:0x2000])
+    ref[0x1000] ^= 0xFF                      # the reference differs in one chunk
+    (home / "ref.bin").write_bytes(bytes(ref))
+    out = home / "d.bin"
+    _, o = milk(cfg, "uboot", "dump", str(out), "--size", "0x2000", "--chunk", "0x800", "--like", str(home / "ref.bin"))
+    assert out.read_bytes() == bytes(dev.flash[:0x2000])
+    assert o["ref"] == 3 and o["ok"] == 1
+    assert sum(1 for l in dev.lines if l.startswith("md.b")) == 1
